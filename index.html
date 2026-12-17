@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rastreador de pagos recurrentes — William</title>
+<style>
+  :root{
+    --fondo:#0d1512; --tarjeta:#16211c; --borde:#24352c;
+    --texto:#e8f2ec; --suave:#9db8a9; --verde:#3ddc84; --verde2:#1f7a4d;
+    --amarillo:#ffc857; --rojo:#ff6b6b;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--fondo); color:var(--texto); padding:20px 16px 40px;}
+  .contenedor{max-width:760px; margin:0 auto;}
+  header h1{font-size:1.5rem; margin-bottom:4px;}
+  header p{color:var(--suave); font-size:.95rem; margin-bottom:20px;}
+  .resumen{display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:24px;}
+  .cifra{background:var(--tarjeta); border:1px solid var(--borde); border-radius:14px; padding:16px;}
+  .cifra .etiqueta{color:var(--suave); font-size:.8rem; text-transform:uppercase; letter-spacing:.05em;}
+  .cifra .valor{font-size:1.6rem; font-weight:700; margin-top:4px;}
+  .cifra .valor.verde{color:var(--verde);}
+  h2{font-size:1.05rem; margin:22px 0 12px; color:var(--suave); text-transform:uppercase; letter-spacing:.06em;}
+  .pago{background:var(--tarjeta); border:1px solid var(--borde); border-radius:14px; padding:14px 16px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:12px;}
+  .pago .nombre{font-weight:600;}
+  .pago .detalle{color:var(--suave); font-size:.88rem; margin-top:2px;}
+  .pago .derecha{text-align:right; white-space:nowrap;}
+  .pago .monto{font-weight:700; font-size:1.1rem;}
+  .insignia{display:inline-block; font-size:.72rem; font-weight:700; padding:2px 8px; border-radius:999px; margin-top:4px;}
+  .insignia.pronto{background:rgba(255,200,87,.15); color:var(--amarillo);}
+  .insignia.vencido{background:rgba(255,107,107,.15); color:var(--rojo);}
+  .insignia.ok{background:rgba(61,220,132,.12); color:var(--verde);}
+  .insignia.gratis{background:rgba(157,184,169,.15); color:var(--suave);}
+  footer{color:var(--suave); font-size:.85rem; margin-top:28px; text-align:center;}
+</style>
+</head>
+<body>
+<div class="contenedor">
+  <header>
+    <h1>💚 Rastreador de pagos recurrentes</h1>
+    <p>Suscripciones y servicios recurrentes, con aviso antes de cada cobro.</p>
+  </header>
+
+  <div class="resumen">
+    <div class="cifra"><div class="etiqueta">Equivalente mensual</div><div class="valor verde" id="totalMensual">—</div></div>
+    <div class="cifra"><div class="etiqueta">Próximo pago</div><div class="valor" id="proximoPago">—</div></div>
+    <div class="cifra"><div class="etiqueta">Pagos activos</div><div class="valor" id="activos">—</div></div>
+  </div>
+
+  <h2>Próximos pagos</h2>
+  <div id="lista"></div>
+
+  <footer>Hecho por William y Saphir · Primer proyecto · Diciembre 2026</footer>
+</div>
+
+<script>
+// Datos de ejemplo. monto: pesos MXN. frecuencia: "mensual" | "bimestral" | "anual"
+// proximo: fecha del próximo cobro/vencimiento (AAAA-MM-DD). variable: monto estimado.
+const PAGOS = [
+  { nombre:"Renta", monto:5000, frecuencia:"mensual", proximo:"2027-01-01", tipo:"Fijo", estado:"activo", nota:"Ejemplo" },
+  { nombre:"Internet", monto:500, frecuencia:"mensual", proximo:"2027-01-10", tipo:"Fijo", estado:"activo", nota:"Ejemplo" },
+  { nombre:"Streaming", monto:150, frecuencia:"mensual", proximo:"2027-01-15", tipo:"Fijo", estado:"cancelado", nota:"Ejemplo" },
+  { nombre:"Luz", monto:300, frecuencia:"bimestral", proximo:"2027-01-20", tipo:"Variable", estado:"activo", promedio:300, nota:"Ejemplo" },
+  { nombre:"Agua", monto:250, frecuencia:"mensual", proximo:"2027-01-05", tipo:"Variable", estado:"activo", nota:"Ejemplo" },
+];
+
+const DIAS_AVISO = 3;
+const hoy = new Date(); hoy.setHours(0,0,0,0);
+const fmt = n => "$" + n.toLocaleString("es-MX",{minimumFractionDigits:2, maximumFractionDigits:2});
+const fmtFecha = iso => new Date(iso+"T12:00:00").toLocaleDateString("es-MX",{day:"numeric", month:"short", year:"numeric"});
+
+function equivalenteMensual(p){
+  // Para servicios variables se presupuesta con el promedio, no con el último recibo.
+  const base = p.promedio || p.monto;
+  if(p.frecuencia==="mensual") return base;
+  if(p.frecuencia==="bimestral") return base/2;
+  if(p.frecuencia==="anual") return base/12;
+  return base;
+}
+
+function estado(p){
+  if(p.estado==="cancelado") return {clase:"gratis", texto:"Cancelado · recontratar"};
+  if(p.estado==="gratis" || p.monto===0) return {clase:"gratis", texto:"Gratis"};
+  if(!p.proximo) return {clase:"pronto", texto:"Fecha por confirmar"};
+  const dias = Math.round((new Date(p.proximo+"T00:00:00") - hoy)/86400000);
+  if(dias < 0) return {clase:"vencido", texto:"Vencido hace "+Math.abs(dias)+(Math.abs(dias)===1?" día":" días")};
+  if(dias === 0) return {clase:"vencido", texto:"Vence hoy"};
+  if(dias <= DIAS_AVISO) return {clase:"pronto", texto:"Vence en "+dias+(dias===1?" día":" días")};
+  return {clase:"ok", texto:"En "+dias+" días"};
+}
+
+const ordenados = [...PAGOS].sort((a,b)=>{
+  if(!a.proximo) return 1; if(!b.proximo) return -1;
+  return a.proximo.localeCompare(b.proximo);
+});
+
+document.getElementById("lista").innerHTML = ordenados.map(p=>{
+  const e = estado(p);
+  return `<div class="pago">
+    <div>
+      <div class="nombre">${p.nombre}</div>
+      <div class="detalle">${p.tipo} · ${p.frecuencia}${p.proximo ? " · próximo: "+fmtFecha(p.proximo) : ""}<br>${p.nota}</div>
+    </div>
+    <div class="derecha">
+      <div class="monto">${p.monto===0 ? "$0" : fmt(p.monto)}</div>
+      <span class="insignia ${e.clase}">${e.texto}</span>
+    </div>
+  </div>`;
+}).join("");
+
+const total = PAGOS.filter(p=>p.estado==="activo").reduce((s,p)=>s+equivalenteMensual(p),0);
+document.getElementById("totalMensual").textContent = fmt(total);
+document.getElementById("activos").textContent = PAGOS.filter(p=>p.estado==="activo").length;
+const siguiente = ordenados.find(p=>p.proximo && p.estado==="activo");
+document.getElementById("proximoPago").textContent = siguiente ? siguiente.nombre.split(" (")[0]+" · "+fmt(siguiente.monto) : "—";
+</script>
+</body>
+</html>
